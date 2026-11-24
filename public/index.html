@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BookBuster</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  body { font-family: Arial, sans-serif; max-width: 900px; margin: 20px auto; padding: 0 12px; color: #222; }
+  h1 { color: #1F2A63; }
+  section { border: 1px solid #ccc; padding: 12px; margin: 12px 0; border-radius: 6px; }
+  button, input, select { margin: 3px; padding: 6px; }
+  button { cursor: pointer; }
+  #visor { user-select: none; }
+  #visor canvas { width: 100%; border: 1px solid #999; margin-bottom: 6px; }
+  #marca { position: fixed; top: 40%; left: 12%; font-size: 36px; color: rgba(0,0,0,.12);
+           transform: rotate(-25deg); pointer-events: none; z-index: 10; }
+</style>
+</head>
+<body>
+<h1>BookBuster</h1>
+
+<section id="auth">
+  <h3>Acceso</h3>
+  <input id="nombre" placeholder="Nombre (solo para registrarte)">
+  <input id="correo" placeholder="Correo">
+  <input id="pw" type="password" placeholder="Contraseña (mínimo 8)">
+  <select id="rol"><option>cliente</option><option>donador</option></select>
+  <button onclick="registrar()">Registrarme</button>
+  <button onclick="entrar()">Iniciar sesión</button>
+</section>
+
+<div id="panel" hidden>
+  <section>
+    <h3>Saldo: <span id="saldo">0</span> bookcredits <button onclick="salir()">Salir</button></h3>
+    <select id="paquete"><option>50</option><option>100</option><option>250</option></select>
+    <button onclick="comprar()">Comprar créditos (pago simulado)</button>
+  </section>
+
+  <section><h3>Catálogo</h3><div id="catalogo"></div></section>
+  <section><h3>Mis rentas</h3><div id="rentas"></div></section>
+
+  <section id="donar" hidden>
+    <h3>Donar un libro</h3>
+    <input id="titulo" placeholder="Título">
+    <input id="autor" placeholder="Autor">
+    <input id="categoria" placeholder="Categoría">
+    <input id="archivo" type="file" accept="application/pdf"><br>
+    <label><input id="decl" type="checkbox">
+      Declaro que poseo los derechos de distribución digital de esta obra, o que se encuentra en dominio público.</label><br>
+    <button onclick="donar()">Subir libro</button>
+  </section>
+
+  <section><h3 id="tituloLectura">Lectura</h3><div id="visor">Elige una renta vigente y pulsa Leer.</div></section>
+</div>
+
+<div id="marca"></div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+let token = null;
+const $ = id => document.getElementById(id);
+// Evita que un título malicioso inyecte HTML en la página
+const esc = t => String(t ?? '').replace(/[&<>"']/g,
+  c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function api(ruta, op = {}) {
+  op.headers = Object.assign({}, op.headers, token ? { Authorization: 'Bearer ' + token } : {});
+  if (op.body && !(op.body instanceof FormData)) {
+    op.headers['Content-Type'] = 'application/json';
+    op.body = JSON.stringify(op.body);
+  }
+  const r = await fetch('/api' + ruta, op);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(d.error || 'Error'); throw new Error(d.error || 'Error'); }
+  return d;
+}
+
+async function registrar() {
+  await api('/auth/registro', { method: 'POST', body: {
+    nombre: $('nombre').value, correo: $('correo').value,
+    contraseña: $('pw').value, rol: $('rol').value } });
+  alert('Cuenta creada. Ahora inicia sesión.');
+}
+
+async function entrar() {
+  const d = await api('/auth/login', { method: 'POST',
+    body: { correo: $('correo').value, contraseña: $('pw').value } });
+  token = d.token;
+  $('marca').textContent = $('correo').value.trim().toLowerCase();
+  $('auth').hidden = true;
+  $('panel').hidden = false;
+  $('donar').hidden = d.rol !== 'donador';
+  refrescar();
+}
+
+function salir() { token = null; location.reload(); }
+
+async function refrescar() {
+  $('saldo').textContent = (await api('/saldo')).saldo;
+
+  const libros = await api('/libros');
+  $('catalogo').innerHTML = libros.map(l =>
+    `<p><b>${esc(l.titulo)}</b> (${esc(l.autor)}) · donador: ${esc(l.donador)}
+     <button onclick="rentar(${l.id})">Rentar · 20 bc</button></p>`).join('')
+    || 'Todavía no hay libros aprobados.';
+
+  const rentas = await api('/rentas');
+  $('rentas').innerHTML = rentas.map(r =>
+    `<p><b>${esc(r.titulo)}</b> · vence ${new Date(r.fecha_vencimiento).toLocaleString()}
+     ${r.vigente ? `<button onclick="leer(${r.id}, '${esc(r.titulo).replace(/'/g, '')}')">Leer</button>` : '(vencida)'}</p>`).join('')
+    || 'Aún no rentas libros.';
+}
+
+async function comprar() {
+  const c = await api('/creditos/compras', { method: 'POST', body: { paquete: $('paquete').value } });
+  // Solo para desarrollo: aquí la pasarela real confirmaría el pago por webhook
+  await api('/dev/simular-pago', { method: 'POST', body: { referencia: c.referencia } });
+  refrescar();
+}
+
+async function rentar(id) {
+  await api('/rentas', { method: 'POST', body: { libroId: id } });
+  refrescar();
+}
+
+async function donar() {
+  const f = new FormData();
+  f.append('titulo', $('titulo').value);
+  f.append('autor', $('autor').value);
+  f.append('categoria', $('categoria').value);
+  f.append('aceptaDeclaracion', $('decl').checked);
+  f.append('archivo', $('archivo').files[0]);
+  const d = await api('/libros', { method: 'POST', body: f });
+  alert('Libro enviado a moderación (id ' + d.libroId + '). El administrador debe aprobarlo.');
+}
+
+async function leer(id, titulo) {
+  const r = await fetch('/api/rentas/' + id + '/lectura', { headers: { Authorization: 'Bearer ' + token } });
+  if (!r.ok) { alert((await r.json()).error); return; }
+  const pdf = await pdfjsLib.getDocument({ data: await r.arrayBuffer() }).promise;
+  $('tituloLectura').textContent = 'Lectura: ' + titulo;
+  $('visor').innerHTML = '';
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const pg = await pdf.getPage(n);
+    const vp = pg.getViewport({ scale: 1.4 });
+    const cv = document.createElement('canvas');
+    cv.width = vp.width; cv.height = vp.height;
+    $('visor').appendChild(cv);
+    await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+  }
+}
+
+// Sin menú de clic derecho dentro del visor
+document.addEventListener('contextmenu', e => { if (e.target.closest('#visor')) e.preventDefault(); });
+</script>
+</body>
+</html>
