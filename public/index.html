@@ -110,7 +110,8 @@ async function refrescar() {
   const rentas = await api('/rentas');
   $('rentas').innerHTML = rentas.map(r =>
     `<p><b>${esc(r.titulo)}</b> · vence ${new Date(r.fecha_vencimiento).toLocaleString()}
-     ${r.vigente ? `<button onclick="leer(${r.id}, '${esc(r.titulo).replace(/'/g, '')}')">Leer</button>` : '(vencida)'}</p>`).join('')
+     ${r.vigente ? `<button onclick="leer(${r.id}, '${esc(r.titulo).replace(/'/g, '')}')">Leer</button>` : '(vencida)'}
+     <button onclick="renovar(${r.id})">Renovar · 20 bc</button></p>`).join('')
     || 'Aún no rentas libros.';
 }
 
@@ -123,6 +124,11 @@ async function comprar() {
 
 async function rentar(id) {
   await api('/rentas', { method: 'POST', body: { libroId: id } });
+  refrescar();
+}
+
+async function renovar(id) {
+  await api('/rentas/' + id + '/renovacion', { method: 'POST' });
   refrescar();
 }
 

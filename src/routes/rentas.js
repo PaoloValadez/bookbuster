@@ -104,4 +104,63 @@ router.get('/rentas/:id/lectura', autenticar, ah(async (req, res) => {
   res.sendFile(path.resolve('storage', x.archivo));
 }));
 
+// Renovar una renta: paga otros 20 créditos y se extiende 7 días
+router.post('/rentas/:id/renovacion', autenticar, clientes, ah(async (req, res) => {
+  const c = await db.connect();
+  try {
+    await c.query('BEGIN');
+
+    // Bloquea al usuario y a su renta para evitar doble cobro por clics repetidos
+    const u = await c.query('SELECT saldo_creditos FROM usuarios WHERE id = $1 FOR UPDATE', [req.usuario.id]);
+    const q = await c.query(
+      `SELECT r.id, l.donador_id, l.estado
+       FROM rentas r JOIN libros l ON l.id = r.libro_id
+       WHERE r.id = $1 AND r.usuario_id = $2
+       FOR UPDATE OF r`,
+      [req.params.id, req.usuario.id]);
+    const renta = q.rows[0];
+
+    if (!renta) {
+      await c.query('ROLLBACK');
+      return res.status(404).json({ error: 'Renta no encontrada' });
+    }
+    if (renta.estado !== 'activo') {
+      await c.query('ROLLBACK');
+      return res.status(403).json({ error: 'El libro no está disponible' });
+    }
+    if (u.rows[0].saldo_creditos < COSTO) {
+      await c.query('ROLLBACK');
+      return res.status(402).json({ error: 'Saldo insuficiente. Compra créditos para renovar' });
+    }
+
+    // Si la renta sigue vigente, suma 7 días a su vencimiento; si ya venció, cuenta desde hoy
+    await c.query('UPDATE usuarios SET saldo_creditos = saldo_creditos - $1 WHERE id = $2', [COSTO, req.usuario.id]);
+    const r = await c.query(
+      `UPDATE rentas
+       SET fecha_vencimiento = GREATEST(fecha_vencimiento, now()) + make_interval(days => $1::int),
+           creditos_cobrados = creditos_cobrados + $2
+       WHERE id = $3
+       RETURNING fecha_vencimiento`,
+      [DIAS, COSTO, renta.id]);
+    await c.query(
+      "INSERT INTO transacciones(usuario_id, tipo, monto, referencia) VALUES($1, 'renta', $2, $3)",
+      [req.usuario.id, -COSTO, 'renovacion-' + renta.id]);
+
+    // La renovación también paga la comisión de 1 crédito al donador
+    if (renta.donador_id && renta.donador_id !== req.usuario.id) {
+      await c.query('UPDATE usuarios SET saldo_creditos = saldo_creditos + 1 WHERE id = $1', [renta.donador_id]);
+      await c.query(
+        "INSERT INTO transacciones(usuario_id, tipo, monto, referencia) VALUES($1, 'comision', 1, $2)",
+        [renta.donador_id, 'renovacion-' + renta.id]);
+    }
+
+    await c.query('COMMIT');
+    res.json({ rentaId: renta.id, fechaVencimiento: r.rows[0].fecha_vencimiento });
+  } catch (e) {
+    await c.query('ROLLBACK');
+    throw e;
+  } finally {
+    c.release();
+  }
+}));
 module.exports = router;
