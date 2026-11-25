@@ -48,6 +48,8 @@ router.post('/libros', autenticar, permitir('donador'), upload.single('archivo')
 
 // El administrador aprueba, rechaza o da de baja un libro
 router.post('/admin/libros/:id/decision', autenticar, permitir('admin'), ah(async (req, res) => {
+  if (!/^\d+$/.test(req.params.id))
+    return res.status(400).json({ error: 'El id del libro debe ser un número' });
   const estado = { aprobar: 'activo', rechazar: 'baja', baja: 'baja' }[req.body.decision];
   if (!estado)
     return res.status(400).json({ error: 'Decisión inválida (aprobar, rechazar o baja)' });
@@ -55,6 +57,15 @@ router.post('/admin/libros/:id/decision', autenticar, permitir('admin'), ah(asyn
     [estado, req.params.id]);
   if (!r.rowCount) return res.status(404).json({ error: 'Libro no encontrado' });
   res.json(r.rows[0]);
+}));
+// El administrador ve los libros por estado (por defecto, los que esperan moderación)
+router.get('/admin/libros', autenticar, permitir('admin'), ah(async (req, res) => {
+  const estado = req.query.estado || 'moderacion';
+  const r = await db.query(
+    `SELECT l.id, l.titulo, l.autor, l.estado, u.nombre AS donador
+     FROM libros l LEFT JOIN usuarios u ON u.id = l.donador_id
+     WHERE l.estado = $1 ORDER BY l.id`, [estado]);
+  res.json(r.rows);
 }));
 
 module.exports = router;

@@ -20,6 +20,7 @@ app.use('/api/auth', require('./routes/auth'));
 app.use('/api', require('./routes/creditos'));
 app.use('/api', require('./routes/libros'));
 app.use('/api', require('./routes/rentas'));
+app.use('/api', require('./routes/notificaciones'));
 
 // Manejador general de errores
 app.use((err, req, res, next) => {
@@ -29,3 +30,4 @@ app.use((err, req, res, next) => {
 
 const puerto = process.env.PORT || 3000;
 app.listen(puerto, () => console.log('BookBuster en http://localhost:' + puerto));
+require('./jobs/avisos').programar();
