@@ -75,7 +75,7 @@ router.post('/rentas', autenticar, clientes, ah(async (req, res) => {
 router.get('/rentas', autenticar, ah(async (req, res) => {
   const r = await db.query(
     `SELECT r.id, l.titulo, r.fecha_vencimiento,
-            (r.fecha_vencimiento > now() AND l.estado = 'activo') AS vigente
+            (r.fecha_vencimiento > now() AND l.estado = 'activo' AND r.estado = 'activa') AS vigente
      FROM rentas r JOIN libros l ON l.id = r.libro_id
      WHERE r.usuario_id = $1 ORDER BY r.fecha_inicio DESC`,
     [req.usuario.id]);
@@ -85,12 +85,14 @@ router.get('/rentas', autenticar, ah(async (req, res) => {
 // Leer el libro: solo con renta vigente y sin entregar el archivo original como descarga
 router.get('/rentas/:id/lectura', autenticar, ah(async (req, res) => {
   const r = await db.query(
-    `SELECT r.fecha_vencimiento, l.archivo, l.estado
+    `SELECT r.fecha_vencimiento, r.estado AS renta_estado, l.archivo, l.estado
      FROM rentas r JOIN libros l ON l.id = r.libro_id
      WHERE r.id = $1 AND r.usuario_id = $2`,
     [req.params.id, req.usuario.id]);
   const x = r.rows[0];
   if (!x) return res.status(404).json({ error: 'Renta no encontrada' });
+  if (x.renta_estado !== 'activa')
+    return res.status(403).json({ error: 'Esta renta ya no está activa' });
   if (new Date(x.fecha_vencimiento) <= new Date())
     return res.status(403).json({ error: 'La renta venció. Renueva para seguir leyendo' });
   if (x.estado !== 'activo')
@@ -113,7 +115,7 @@ router.post('/rentas/:id/renovacion', autenticar, clientes, ah(async (req, res) 
     // Bloquea al usuario y a su renta para evitar doble cobro por clics repetidos
     const u = await c.query('SELECT saldo_creditos FROM usuarios WHERE id = $1 FOR UPDATE', [req.usuario.id]);
     const q = await c.query(
-      `SELECT r.id, l.donador_id, l.estado
+       `SELECT r.id, r.estado AS renta_estado, l.donador_id, l.estado
        FROM rentas r JOIN libros l ON l.id = r.libro_id
        WHERE r.id = $1 AND r.usuario_id = $2
        FOR UPDATE OF r`,
@@ -123,6 +125,10 @@ router.post('/rentas/:id/renovacion', autenticar, clientes, ah(async (req, res) 
     if (!renta) {
       await c.query('ROLLBACK');
       return res.status(404).json({ error: 'Renta no encontrada' });
+    }
+    if (renta.renta_estado !== 'activa') {
+      await c.query('ROLLBACK');
+      return res.status(403).json({ error: 'Esta renta ya no está activa' });
     }
     if (renta.estado !== 'activo') {
       await c.query('ROLLBACK');
