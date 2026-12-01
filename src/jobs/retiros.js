@@ -7,7 +7,7 @@ async function liberarRetiros() {
   const r = await db.query(
     `UPDATE retiros SET estado = 'pagado'
      WHERE estado = 'retencion' AND fecha_liberacion <= now()
-     RETURNING id, usuario_id, monto_pesos`);
+     RETURNING id, usuario_id, COALESCE(monto_neto, monto_pesos) AS monto_pesos`);
   for (const x of r.rows) {
     await db.query(
       "INSERT INTO notificaciones(usuario_id, evento, canal) VALUES($1, 'retiro_procesado', 'correo')",
