@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BookBuster</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  body { font-family: Arial, sans-serif; max-width: 1000px; margin: 20px auto; padding: 0 12px; color: #222; }
+  h1, h2 { color: #1F2A63; }
+  section { border: 1px solid #ccc; padding: 12px; margin: 12px 0; border-radius: 6px; }
+  button, input, select, textarea { margin: 3px; padding: 7px; max-width: 100%; }
+  button { cursor: pointer; }
+  textarea { width: min(600px, 95%); min-height: 60px; display: block; }
+  .fila { border-bottom: 1px solid #ddd; padding: 8px 0; }
+  .fila:last-child { border-bottom: 0; }
+  .nota { color: #555; font-size: .92em; }
+  .formulario { margin: 8px 0; }
+  #visor { user-select: none; }
+  #visor canvas { width: 100%; border: 1px solid #999; margin-bottom: 6px; }
+  #marca { position: fixed; top: 40%; left: 12%; font-size: 36px; color: rgba(0,0,0,.12);
+           transform: rotate(-25deg); pointer-events: none; z-index: 10; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>BookBuster</h1>
+
+<section id="auth">
+  <h2>Acceso</h2>
+  <form id="registroForm" class="formulario">
+    <h3>Crear cuenta</h3>
+    <input id="nombre" placeholder="Nombre" autocomplete="name" required>
+    <input id="correoRegistro" type="email" placeholder="Correo" autocomplete="email" required>
+    <input id="pwRegistro" type="password" placeholder="Contraseña (mínimo 8)" minlength="8" autocomplete="new-password" required>
+    <select id="rolRegistro"><option value="cliente">Cliente</option><option value="donador">Donador</option></select>
+    <button type="submit">Registrarme</button>
+  </form>
+  <form id="loginForm" class="formulario">
+    <h3>Iniciar sesión</h3>
+    <input id="correoLogin" type="email" placeholder="Correo" autocomplete="username" required>
+    <input id="pwLogin" type="password" placeholder="Contraseña" autocomplete="current-password" required>
+    <button type="submit">Iniciar sesión</button>
+  </form>
+</section>
+
+<section id="reporteDerechos">
+  <h2>Aviso de derechos de autor</h2>
+  <p class="nota">No necesitas iniciar sesión. Al enviar el aviso, el libro se suspende mientras se revisa.</p>
+  <form id="reclamacionForm">
+    <input id="reclamoLibroId" type="number" min="1" placeholder="ID del libro" required>
+    <input id="titularNombre" placeholder="Nombre del titular" required>
+    <input id="titularCorreo" type="email" placeholder="Correo del titular" required>
+    <textarea id="descripcionObra" placeholder="Describe la obra protegida" required></textarea>
+    <textarea id="evidenciaReclamo" placeholder="Evidencia (URL o descripción)" required></textarea>
+    <button type="submit">Enviar aviso</button>
+  </form>
+  <div id="resultadoReclamacion" aria-live="polite"></div>
+  <form id="seguimientoForm" class="formulario">
+    <h3>Consultar un aviso</h3>
+    <input id="folioSeguimiento" placeholder="Folio (ej. REC-2025-0001)" required>
+    <button type="submit">Consultar estado</button>
+  </form>
+  <div id="seguimientoReclamacion" aria-live="polite"></div>
+</section>
+
+<div id="panel" hidden>
+  <section>
+    <h2>Mi cuenta</h2>
+    <p>Sesión: <strong id="sesionRol"></strong> · Saldo: <strong id="saldo">0</strong> bookcredits
+      <button type="button" id="salirBtn">Cerrar sesión</button>
+    </p>
+    <label for="paquete">Paquete:</label>
+    <select id="paquete"><option value="50">50 créditos</option><option value="100">100 créditos</option><option value="250">250 créditos</option></select>
+    <button type="button" id="comprarBtn">Comprar créditos (pago simulado)</button>
+    <p class="nota">La confirmación de pago es simulada únicamente para desarrollo.</p>
+  </section>
+
+  <section><h2>Catálogo</h2><div id="catalogo"></div></section>
+  <section><h2>Mis rentas</h2><div id="rentas"></div></section>
+
+  <section>
+    <h2>Movimientos de créditos</h2>
+    <div id="movimientos"></div>
+  </section>
+  <section>
+    <h2>Notificaciones</h2>
+    <div id="notificaciones"></div>
+  </section>
+
+  <section id="donar" hidden>
+    <h2>Donar un libro</h2>
+    <form id="donacionForm">
+      <input id="titulo" placeholder="Título" required>
+      <input id="autor" placeholder="Autor">
+      <input id="categoria" placeholder="Categoría">
+      <input id="archivo" type="file" accept="application/pdf" required>
+      <label><input id="decl" type="checkbox" required>
+        Declaro que poseo los derechos de distribución digital de esta obra, o que se encuentra en dominio público.</label>
+      <button type="submit">Enviar libro a moderación</button>
+    </form>
+  </section>
+
+  <section id="herramientasDonador" hidden>
+    <h2>Herramientas de donador</h2>
+    <h3>Datos fiscales y de pago</h3>
+    <form id="clabeForm">
+      <input id="clabe" inputmode="numeric" autocomplete="off" placeholder="CLABE de 18 dígitos" minlength="18" maxlength="24" required>
+      <button type="submit">Registrar CLABE</button>
+    </form>
+    <form id="rfcForm">
+      <input id="rfc" placeholder="RFC (12 o 13 caracteres)" minlength="12" maxlength="13" required>
+      <button type="submit">Guardar RFC</button>
+    </form>
+    <p id="datosFiscales"></p>
+    <h3>Solicitar retiro</h3>
+    <p class="nota">Los retiros son en múltiplos de 500 créditos, pagan el 80% del valor y quedan en retención 15 días. Las retenciones fiscales dependen de la configuración.</p>
+    <form id="retiroForm">
+      <input id="creditosRetiro" type="number" min="500" step="500" placeholder="Créditos (múltiplos de 500)" required>
+      <button type="submit">Solicitar retiro</button>
+    </form>
+    <h3>Mis retiros</h3>
+    <div id="retiros"></div>
+    <h3>Contra-aviso</h3>
+    <p class="nota">Usa el folio del aviso recibido. La declaración y evidencia deben sustentar tu derecho o licencia.</p>
+    <form id="contraAvisoForm">
+      <input id="folioContraAviso" placeholder="Folio de reclamación" required>
+      <textarea id="textoContraAviso" placeholder="Declaración" required></textarea>
+      <textarea id="evidenciaContraAviso" placeholder="Evidencia de titularidad, licencia o uso permitido" required></textarea>
+      <button type="submit">Enviar contra-aviso</button>
+    </form>
+  </section>
+
+  <section id="panelAdmin" hidden>
+    <h2>Administración</h2>
+    <h3>Libros pendientes de moderación</h3>
+    <div id="librosPendientes"></div>
+    <h3>Reclamaciones</h3>
+    <div id="reclamacionesAdmin"></div>
+  </section>
+
+  <section><h2 id="tituloLectura">Lectura</h2><div id="visor">Elige una renta vigente y pulsa Leer.</div></section>
+</div>
+
+<div id="marca" aria-hidden="true"></div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+let token = null;
+let rolActual = null;
+const $ = id => document.getElementById(id);
+const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g,
+  c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fecha = value => new Date(value).toLocaleString();
+const ejecutar = fn => async event => {
+  if (event) event.preventDefault();
+  try { await fn(event); } catch (error) { console.error(error); }
+};
+
+async function api(ruta, op = {}) {
+  op.headers = Object.assign({}, op.headers, token ? { Authorization: 'Bearer ' + token } : {});
+  if (op.body && !(op.body instanceof FormData)) {
+    op.headers['Content-Type'] = 'application/json';
+    op.body = JSON.stringify(op.body);
+  }
+  const r = await fetch('/api' + ruta, op);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const error = d.error || 'Error en la solicitud';
+    alert(error);
+    throw new Error(error);
+  }
+  return d;
+}
+
+$('registroForm').addEventListener('submit', ejecutar(async () => {
+  await api('/auth/registro', { method: 'POST', body: {
+    nombre: $('nombre').value.trim(), correo: $('correoRegistro').value.trim(),
+    contraseña: $('pwRegistro').value, rol: $('rolRegistro').value } });
+  alert('Cuenta creada. Ahora inicia sesión.');
+  $('correoLogin').value = $('correoRegistro').value;
+}));
+
+$('loginForm').addEventListener('submit', ejecutar(async () => {
+  const d = await api('/auth/login', { method: 'POST',
+    body: { correo: $('correoLogin').value.trim(), contraseña: $('pwLogin').value } });
+  token = d.token;
+  rolActual = d.rol;
+  $('marca').textContent = $('correoLogin').value.trim().toLowerCase();
+  $('sesionRol').textContent = rolActual;
+  $('auth').hidden = true;
+  $('panel').hidden = false;
+  $('donar').hidden = rolActual !== 'donador';
+  $('herramientasDonador').hidden = rolActual !== 'donador';
+  $('panelAdmin').hidden = rolActual !== 'admin';
+  $('reporteDerechos').hidden = true;
+  await refrescar();
+}));
+
+$('salirBtn').addEventListener('click', () => location.reload());
+$('comprarBtn').addEventListener('click', ejecutar(comprar));
+$('donacionForm').addEventListener('submit', ejecutar(donar));
+$('clabeForm').addEventListener('submit', ejecutar(registrarClabe));
+$('rfcForm').addEventListener('submit', ejecutar(registrarRfc));
+$('retiroForm').addEventListener('submit', ejecutar(solicitarRetiro));
+$('contraAvisoForm').addEventListener('submit', ejecutar(enviarContraAviso));
+$('reclamacionForm').addEventListener('submit', ejecutar(enviarReclamacion));
+$('seguimientoForm').addEventListener('submit', ejecutar(consultarReclamacion));
+
+async function refrescar() {
+  const cuenta = await api('/saldo');
+  $('saldo').textContent = cuenta.saldo;
+  $('movimientos').innerHTML = cuenta.movimientos.map(m =>
+    `<div class="fila">${esc(m.tipo)} · ${Number(m.monto) > 0 ? '+' : ''}${esc(m.monto)} bc · ${esc(m.referencia || '—')} · ${esc(fecha(m.fecha))}</div>`
+  ).join('') || 'No hay movimientos registrados.';
+
+  const libros = await api('/libros');
+  $('catalogo').innerHTML = libros.map(l =>
+    `<div class="fila"><b>${esc(l.titulo)}</b> (${esc(l.autor || 'Autor no especificado')}) · ${esc(l.categoria || 'Sin categoría')} · donador: ${esc(l.donador || '—')}
+     <button type="button" data-accion="rentar" data-id="${esc(l.id)}">Rentar · 20 bc</button>
+     <button type="button" data-accion="reportar" data-id="${esc(l.id)}">Reportar derechos</button></div>`
+  ).join('') || 'Todavía no hay libros aprobados.';
+
+  const rentas = await api('/rentas');
+  $('rentas').innerHTML = rentas.map(r =>
+    `<div class="fila"><b>${esc(r.titulo)}</b> · vence ${esc(fecha(r.fecha_vencimiento))}
+     ${r.vigente ? `<button type="button" data-accion="leer" data-id="${esc(r.id)}" data-titulo="${esc(r.titulo)}">Leer</button>` : '(vencida)'}
+     <button type="button" data-accion="renovar" data-id="${esc(r.id)}">Renovar · 20 bc</button></div>`
+  ).join('') || 'Aún no rentas libros.';
+
+  const avisos = await api('/notificaciones');
+  $('notificaciones').innerHTML = avisos.map(n =>
+    `<div class="fila">${esc(n.evento)} · canal: ${esc(n.canal)} · estado: ${esc(n.estado)} · ${esc(fecha(n.fecha_envio))}</div>`
+  ).join('') || 'No tienes notificaciones.';
+
+  if (rolActual === 'donador') {
+    const [fiscal] = await Promise.all([api('/donador/fiscal'), cargarRetiros()]);
+    $('datosFiscales').textContent = fiscal.rfc ? 'RFC registrado: ' + fiscal.rfc : 'Aún no registras tu RFC.';
+  }
+  if (rolActual === 'admin') await cargarPanelAdmin();
+}
+
+$('catalogo').addEventListener('click', ejecutar(async event => {
+  const button = event.target.closest('button[data-accion]');
+  if (!button) return;
+  const id = button.dataset.id;
+  if (button.dataset.accion === 'rentar') {
+    await api('/rentas', { method: 'POST', body: { libroId: Number(id) } });
+    await refrescar();
+  } else if (button.dataset.accion === 'reportar') {
+    $('reclamoLibroId').value = id;
+    $('reporteDerechos').hidden = false;
+    $('reporteDerechos').scrollIntoView({ behavior: 'smooth' });
+  }
+}));
+
+$('rentas').addEventListener('click', ejecutar(async event => {
+  const button = event.target.closest('button[data-accion]');
+  if (!button) return;
+  const id = button.dataset.id;
+  if (button.dataset.accion === 'renovar') {
+    await api('/rentas/' + encodeURIComponent(id) + '/renovacion', { method: 'POST' });
+    await refrescar();
+  } else if (button.dataset.accion === 'leer') {
+    await leer(id, button.dataset.titulo);
+  }
+}));
+
+async function comprar() {
+  const compra = await api('/creditos/compras', { method: 'POST', body: { paquete: Number($('paquete').value) } });
+  await api('/dev/simular-pago', { method: 'POST', body: { referencia: compra.referencia } });
+  alert('Pago de desarrollo confirmado. Se acreditaron los créditos.');
+  await refrescar();
+}
+
+async function donar() {
+  const archivo = $('archivo').files[0];
+  if (!archivo) throw new Error('Selecciona el archivo PDF.');
+  const f = new FormData();
+  f.append('titulo', $('titulo').value.trim());
+  f.append('autor', $('autor').value.trim());
+  f.append('categoria', $('categoria').value.trim());
+  f.append('aceptaDeclaracion', $('decl').checked);
+  f.append('archivo', archivo);
+  const d = await api('/libros', { method: 'POST', body: f });
+  alert('Libro enviado a moderación (id ' + d.libroId + '). El administrador debe aprobarlo.');
+  $('donacionForm').reset();
+}
+
+async function registrarClabe() {
+  const d = await api('/donador/clabe', { method: 'PUT', body: { clabe: $('clabe').value } });
+  $('clabeForm').reset();
+  alert('CLABE registrada. Terminación: ' + d.terminacion);
+}
+
+async function registrarRfc() {
+  const d = await api('/donador/fiscal', { method: 'PUT', body: { rfc: $('rfc').value.trim().toUpperCase() } });
+  $('rfcForm').reset();
+  $('datosFiscales').textContent = 'RFC registrado: ' + d.rfc;
+  alert(d.mensaje);
+}
+
+async function solicitarRetiro() {
+  const d = await api('/retiros', { method: 'POST', body: { creditos: Number($('creditosRetiro').value) } });
+  $('retiroForm').reset();
+  alert(`Retiro solicitado. Neto estimado: $${d.monto_neto}. Disponible a partir de ${fecha(d.fecha_liberacion)}.`);
+  await refrescar();
+}
+
+async function cargarRetiros() {
+  const retiros = await api('/retiros');
+  $('retiros').innerHTML = retiros.map(r =>
+    `<div class="fila">Retiro #${esc(r.id)} · ${esc(r.creditos)} créditos · neto $${esc(r.monto_neto)} · ${esc(r.estado)} · liberación ${esc(fecha(r.fecha_liberacion))}
+     <button type="button" data-retiro="${esc(r.id)}">Ver comprobante</button></div>`
+  ).join('') || 'No has solicitado retiros.';
+}
+
+$('retiros').addEventListener('click', ejecutar(async event => {
+  const button = event.target.closest('button[data-retiro]');
+  if (!button) return;
+  const d = await api('/retiros/' + encodeURIComponent(button.dataset.retiro) + '/comprobante');
+  alert(`${d.comprobante}\nRFC: ${d.rfc}\nCréditos: ${d.creditos}\nBruto: $${d.montoBruto}\nISR: $${d.retencionIsr}\nIVA: $${d.retencionIva}\nNeto: $${d.montoNeto}\nEstado: ${d.estado}\n${d.leyenda}`);
+}));
+
+async function enviarContraAviso() {
+  const folio = encodeURIComponent($('folioContraAviso').value.trim());
+  const d = await api('/reclamaciones/' + folio + '/contra-aviso', { method: 'POST', body: {
+    texto: $('textoContraAviso').value.trim(), evidencia: $('evidenciaContraAviso').value.trim() } });
+  $('contraAvisoForm').reset();
+  alert('Contra-aviso recibido. Fecha límite de acción: ' + fecha(d.fechaLimiteAccion));
+}
+
+async function enviarReclamacion() {
+  const d = await api('/reclamaciones', { method: 'POST', body: {
+    libroId: Number($('reclamoLibroId').value),
+    titular_nombre: $('titularNombre').value.trim(),
+    titular_correo: $('titularCorreo').value.trim(),
+    descripcion_obra: $('descripcionObra').value.trim(),
+    evidencia: $('evidenciaReclamo').value.trim() } });
+  $('resultadoReclamacion').textContent = `Aviso recibido. Folio: ${d.folio}. Estado: ${d.estado}. Rentas reembolsadas: ${d.rentasReembolsadas}. Guarda el folio para consultar el estado.`;
+  $('folioSeguimiento').value = d.folio;
+  $('reclamacionForm').reset();
+}
+
+async function consultarReclamacion() {
+  const folio = encodeURIComponent($('folioSeguimiento').value.trim());
+  const d = await api('/reclamaciones/' + folio);
+  $('seguimientoReclamacion').textContent = `Folio ${d.folio} · estado: ${d.estado} · recibido: ${fecha(d.fecha_recepcion)} · límite de revisión: ${fecha(d.fecha_limite_revision)}${d.fecha_limite_accion ? ' · límite de acción: ' + fecha(d.fecha_limite_accion) : ''}`;
+}
+
+async function cargarPanelAdmin() {
+  const [libros, reclamaciones] = await Promise.all([
+    api('/admin/libros'), api('/admin/reclamaciones')
+  ]);
+  $('librosPendientes').innerHTML = libros.map(l =>
+    `<div class="fila">#${esc(l.id)} · <b>${esc(l.titulo)}</b> · ${esc(l.autor || 'Autor no especificado')} · donador: ${esc(l.donador || '—')}
+     <button type="button" data-libro="${esc(l.id)}" data-decision="aprobar">Aprobar</button>
+     <button type="button" data-libro="${esc(l.id)}" data-decision="rechazar">Rechazar</button></div>`
+  ).join('') || 'No hay libros pendientes.';
+  $('reclamacionesAdmin').innerHTML = reclamaciones.map(r => {
+    const activa = ['suspendido', 'en_revision', 'contra_aviso'].includes(r.estado);
+    return `<div class="fila"><b>${esc(r.folio)}</b> · libro #${esc(r.libro_id)} · ${esc(r.estado)}${r.vencida_revision ? ' · revisión vencida' : ''}
+     ${activa && !r.accion_informada ? `<button type="button" data-folio="${esc(r.folio)}" data-admin-accion="informada">Registrar acción informada</button>` : ''}
+     ${activa ? `<form data-resolver="${esc(r.folio)}" class="formulario">
+       <select name="decision"><option value="baja">Dar de baja</option><option value="restituir">Restituir libro</option></select>
+       <input name="motivo" placeholder="Motivo obligatorio" required>
+       <button type="submit">Resolver</button>
+     </form>` : ''}</div>`;
+  }).join('') || 'No hay reclamaciones.';
+}
+
+$('librosPendientes').addEventListener('click', ejecutar(async event => {
+  const button = event.target.closest('button[data-libro]');
+  if (!button) return;
+  await api('/admin/libros/' + encodeURIComponent(button.dataset.libro) + '/decision',
+    { method: 'POST', body: { decision: button.dataset.decision } });
+  await refrescar();
+}));
+
+$('reclamacionesAdmin').addEventListener('click', ejecutar(async event => {
+  const button = event.target.closest('button[data-admin-accion="informada"]');
+  if (!button) return;
+  await api('/admin/reclamaciones/' + encodeURIComponent(button.dataset.folio) + '/accion-informada', { method: 'POST' });
+  await cargarPanelAdmin();
+}));
+
+$('reclamacionesAdmin').addEventListener('submit', ejecutar(async event => {
+  const form = event.target.closest('form[data-resolver]');
+  if (!form) return;
+  await api('/admin/reclamaciones/' + encodeURIComponent(form.dataset.resolver) + '/resolucion',
+    { method: 'POST', body: { decision: form.elements.decision.value, motivo: form.elements.motivo.value.trim() } });
+  await cargarPanelAdmin();
+}));
+
+async function leer(id, titulo) {
+  const r = await fetch('/api/rentas/' + encodeURIComponent(id) + '/lectura', {
+    headers: { Authorization: 'Bearer ' + token }
+  });
+  if (!r.ok) {
+    const d = await r.json().catch(() => ({}));
+    const error = d.error || 'No se pudo abrir la lectura';
+    alert(error);
+    throw new Error(error);
+  }
+  const pdf = await pdfjsLib.getDocument({ data: await r.arrayBuffer() }).promise;
+  $('tituloLectura').textContent = 'Lectura: ' + titulo;
+  $('visor').innerHTML = '';
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const pg = await pdf.getPage(n);
+    const vp = pg.getViewport({ scale: 1.4 });
+    const cv = document.createElement('canvas');
+    cv.width = vp.width;
+    cv.height = vp.height;
+    $('visor').appendChild(cv);
+    await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+  }
+}
+
+document.addEventListener('contextmenu', event => {
+  if (event.target.closest('#visor')) event.preventDefault();
+});
+</script>
+</body>
+</html>
